@@ -23,6 +23,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\Fixtures\generation-3days.json" Link="Fixtures\generation-3days.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\GreenCharge.Api\GreenCharge.Api.csproj" />
   </ItemGroup>
 

@@ -10,7 +10,7 @@ public sealed class ChargingWindowFinder(TimeProvider timeProvider)
 {
     public const int MinHours = 1;
     public const int MaxHours = 6;
-    public const string InvalidDurationCode = "INVALID_DURATION";
+    public const string InvalidDurationCode = ErrorCodes.InvalidDuration;
 
     // Tolerance for rolling-sum rounding errors – on a tie the earlier window wins.
     private const double Epsilon = 1e-9;
