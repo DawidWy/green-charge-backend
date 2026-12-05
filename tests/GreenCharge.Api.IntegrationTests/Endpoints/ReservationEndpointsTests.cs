@@ -188,6 +188,113 @@ public sealed class ReservationEndpointsTests : IClassFixture<PostgresFixture>, 
     }
 
     [Fact]
+    public async Task Ten_parallel_posts_for_the_same_slot_create_exactly_one_reservation()
+    {
+        Guid[] clients = [.. Enumerable.Range(0, 10).Select(_ => Guid.NewGuid())];
+
+        HttpResponseMessage[] responses = await Task.WhenAll(clients.Select(c => Reserve(c, 1, Tomorrow10, 2)));
+
+        responses.Count(r => r.StatusCode == HttpStatusCode.Created).ShouldBe(1);
+        responses.Count(r => r.StatusCode == HttpStatusCode.Conflict).ShouldBe(9);
+
+        await using AppDbContext db = _db.CreateDbContext();
+        (await db.Reservations.CountAsync(r => r.ChargerId == 1)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Parallel_posts_for_different_chargers_all_succeed()
+    {
+        HttpResponseMessage[] responses = await Task.WhenAll(
+            Enumerable.Range(1, 5).Select(chargerId => Reserve(Guid.NewGuid(), chargerId, Tomorrow10, 1)));
+
+        responses.ShouldAllBe(r => r.StatusCode == HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task Returns_one_charger()
+    {
+        ChargerResponse? charger = await _client.GetFromJsonAsync<ChargerResponse>("/api/chargers/1");
+
+        charger.ShouldNotBeNull();
+        charger.Name.ShouldBe("Charger A1");
+    }
+
+    [Fact]
+    public async Task Reserving_an_unknown_charger_is_404()
+    {
+        HttpResponseMessage response = await Reserve(Alice, 99, Tomorrow10, 1);
+
+        await ShouldBeProblem(response, HttpStatusCode.NotFound, ErrorCodes.ChargerNotFound);
+    }
+
+    [Fact]
+    public async Task Reservations_of_an_unknown_charger_are_404()
+    {
+        HttpResponseMessage response = await Send(HttpMethod.Get, "/api/chargers/99/reservations", Alice);
+
+        await ShouldBeProblem(response, HttpStatusCode.NotFound, ErrorCodes.ChargerNotFound);
+    }
+
+    [Theory]
+    [InlineData("from=2026-12-07T00:00:00Z&to=2026-12-06T00:00:00Z")]
+    [InlineData("from=2026-12-06T00:00:00Z&to=2027-01-07T00:00:00Z")]
+    public async Task Invalid_charger_reservations_range_is_400(string query)
+    {
+        HttpResponseMessage response = await Send(HttpMethod.Get, $"/api/chargers/1/reservations?{query}", Alice);
+
+        await ShouldBeProblem(response, HttpStatusCode.BadRequest, ErrorCodes.InvalidRange);
+    }
+
+    [Fact]
+    public async Task Charger_reservations_without_client_id_is_400()
+    {
+        HttpResponseMessage response = await _client.GetAsync("/api/chargers/1/reservations");
+
+        await ShouldBeProblem(response, HttpStatusCode.BadRequest, ErrorCodes.MissingClientId);
+    }
+
+    [Fact]
+    public async Task Cancelling_an_unknown_reservation_is_404()
+    {
+        HttpResponseMessage response = await Send(HttpMethod.Delete, $"/api/reservations/{Guid.NewGuid()}", Alice);
+
+        await ShouldBeProblem(response, HttpStatusCode.NotFound, ErrorCodes.ReservationNotFound);
+    }
+
+    [Fact]
+    public async Task Cancelling_twice_is_204_both_times()
+    {
+        ReservationResponse created = await Created(await Reserve(Alice, 2, Tomorrow10, 1));
+
+        (await Send(HttpMethod.Delete, $"/api/reservations/{created.Id}", Alice)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await Send(HttpMethod.Delete, $"/api/reservations/{created.Id}", Alice)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task Malformed_body_is_400()
+    {
+        using HttpRequestMessage request = new(HttpMethod.Post, "/api/reservations");
+        request.Headers.Add("X-Client-Id", Alice.ToString());
+        request.Content = new StringContent("{ not json", System.Text.Encoding.UTF8, "application/json");
+
+        HttpResponseMessage response = await _client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Ended_reservations_disappear_from_mine()
+    {
+        await Created(await Reserve(Alice, 3, Tomorrow10, 1));
+        _factory.Time.SetUtcNow(Tomorrow10.AddHours(1));
+
+        List<ReservationResponse>? mine = await (await Send(HttpMethod.Get, "/api/reservations/mine", Alice))
+            .Content.ReadFromJsonAsync<List<ReservationResponse>>();
+
+        mine.ShouldNotBeNull().ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task Database_rejects_overlapping_active_reservations_with_23P01()
     {
         await using AppDbContext db = _db.CreateDbContext();
