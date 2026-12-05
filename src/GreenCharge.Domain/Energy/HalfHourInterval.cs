@@ -3,8 +3,8 @@ using GreenCharge.Domain.Time;
 namespace GreenCharge.Domain.Energy;
 
 /// <summary>
-/// Półgodzinny interwał miksu energii. Należy do dnia (czasu UK), w którym leży jego początek
-/// (<c>from</c>) – dzięki temu interwał 23:30–00:00 trafia do poprzedniego dnia.
+/// Half-hour energy mix interval. It belongs to the UK day in which its start (<c>from</c>) falls,
+/// so the 23:30–00:00 interval is assigned to the previous day.
 /// </summary>
 public sealed record HalfHourInterval
 {
@@ -30,15 +30,15 @@ public sealed record HalfHourInterval
 
     public DateTimeOffset StartUtc { get; }
 
-    /// <summary>Udział procentowy każdego paliwa. Brakujące paliwo traktowane jest jako 0</summary>
+    /// <summary>Percentage share of each fuel. A missing fuel is treated as 0.</summary>
     public IReadOnlyDictionary<FuelType, double> Mix { get; }
 
     public DateTimeOffset EndUtc => StartUtc + Length;
 
-    /// <summary>Suma udziałów czystych źródeł w procentach</summary>
+    /// <summary>Sum of clean source shares, in percent.</summary>
     public double CleanShare => Mix.Where(static kv => kv.Key.IsClean()).Sum(static kv => kv.Value);
 
-    /// <summary>Dzień w strefie Europe/London, w którym zaczyna się interwał</summary>
+    /// <summary>Europe/London date on which the interval starts.</summary>
     public DateOnly UkDate => UkTime.ToUkDate(StartUtc);
 
     public double ShareOf(FuelType fuel) => Mix.GetValueOrDefault(fuel);
