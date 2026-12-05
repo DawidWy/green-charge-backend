@@ -1,0 +1,94 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time; a newer push waits instead of racing the migration.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  REGION: europe-west1
+  SERVICE: green-charge-api
+  REPOSITORY: green-charge
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test GreenCharge.slnx -c Release
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+
+    permissions:
+      contents: read
+      id-token: write # Workload Identity Federation
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # 1. Schema first: db/init.sql is idempotent and backwards compatible with the running revision.
+      #    Direct (non-pooler) Neon host: DDL and session-level statements do not belong on PgBouncer.
+      - name: Migrate Neon
+        env:
+          DATABASE_URL: ${{ secrets.NEON_MIGRATION_URL }}
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/init.sql
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # 2. Build and push the image.
+      - name: Build and push image
+        id: image
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${REPOSITORY}/api:${GITHUB_SHA}"
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "name=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      # 3. Deploy a new revision.
+      - name: Deploy to Cloud Run
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ env.SERVICE }}
+          region: ${{ env.REGION }}
+          image: ${{ steps.image.outputs.name }}
+          flags: >-
+            --service-account=${{ vars.GCP_RUNTIME_SA }}
+            --min-instances=0
+            --max-instances=2
+            --memory=512Mi
+            --cpu-boost
+            --port=8080
+            --allow-unauthenticated
+          secrets: |
+            ConnectionStrings__GreenCharge=db-connection:latest
+          env_vars: |
+            Cors__AllowedOrigins__0=${{ vars.FRONTEND_ORIGIN || 'http://localhost:5173' }}
+
+      # 4. Smoke test.
+      - name: Health check
+        run: |
+          curl --fail --silent --show-error \
+            --retry 10 --retry-delay 5 --retry-all-errors --max-time 15 \
+            "${{ steps.deploy.outputs.url }}/health"
