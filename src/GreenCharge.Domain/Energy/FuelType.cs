@@ -1,6 +1,6 @@
 namespace GreenCharge.Domain.Energy;
 
-/// <summary>Paliwa zwracane przez Carbon Intensity API (pole <c>generationmix[].fuel</c>)</summary>
+/// <summary>Fuels returned by the Carbon Intensity API (the <c>generationmix[].fuel</c> field).</summary>
 public enum FuelType
 {
     Biomass,
@@ -18,7 +18,7 @@ public static class FuelTypes
 {
     public static IReadOnlyList<FuelType> All { get; } = Enum.GetValues<FuelType>();
 
-    /// <summary>Czyste źródła: biomass, nuclear, hydro, wind, solar</summary>
+    /// <summary>Clean sources: biomass, nuclear, hydro, wind, solar.</summary>
     public static IReadOnlySet<FuelType> Clean { get; } = new HashSet<FuelType>
     {
         FuelType.Biomass,
@@ -30,7 +30,7 @@ public static class FuelTypes
 
     public static bool IsClean(this FuelType fuel) => Clean.Contains(fuel);
 
-    /// <summary>Nazwa paliwa w formacie API (małe litery)</summary>
+    /// <summary>Fuel name in API format (lowercase).</summary>
     public static string ToApiName(this FuelType fuel) => fuel.ToString().ToLowerInvariant();
 
     public static bool TryParse(string? apiName, out FuelType fuel) =>
