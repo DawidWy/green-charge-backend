@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GreenCharge.Api/GreenCharge.Api.csproj" />
+    <Project Path="src/GreenCharge.Domain/GreenCharge.Domain.csproj" />
+    <Project Path="src/GreenCharge.Infrastructure/GreenCharge.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GreenCharge.Api.IntegrationTests/GreenCharge.Api.IntegrationTests.csproj" />
+    <Project Path="tests/GreenCharge.Domain.Tests/GreenCharge.Domain.Tests.csproj" />
+  </Folder>
+</Solution>
