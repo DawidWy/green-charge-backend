@@ -1,4 +1,6 @@
+using GreenCharge.Api.Endpoints;
 using GreenCharge.Domain;
+using GreenCharge.Domain.Reservations;
 
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
@@ -22,6 +24,13 @@ public sealed class DomainExceptionHandler(
         [ErrorCodes.StartNotAligned] = (StatusCodes.Status400BadRequest, "Start not aligned"),
         [ErrorCodes.ChargingWindowNotFound] = (StatusCodes.Status404NotFound, "Charging window not found"),
         [ErrorCodes.CarbonApiUnavailable] = (StatusCodes.Status503ServiceUnavailable, "Carbon Intensity API unavailable"),
+        [ErrorCodes.MissingClientId] = (StatusCodes.Status400BadRequest, "Missing client id"),
+        [ErrorCodes.InvalidClientId] = (StatusCodes.Status400BadRequest, "Invalid client id"),
+        [ErrorCodes.InvalidRange] = (StatusCodes.Status400BadRequest, "Invalid range"),
+        [ErrorCodes.ChargerNotFound] = (StatusCodes.Status404NotFound, "Charger not found"),
+        [ErrorCodes.ReservationNotFound] = (StatusCodes.Status404NotFound, "Reservation not found"),
+        [ErrorCodes.ReservationConflict] = (StatusCodes.Status409Conflict, "Reservation conflict"),
+        [ErrorCodes.ReservationAlreadyStarted] = (StatusCodes.Status409Conflict, "Reservation already started"),
     };
 
     public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
@@ -46,18 +55,40 @@ public sealed class DomainExceptionHandler(
 
         httpContext.Response.StatusCode = p.status;
 
+        ProblemDetails details = new()
+        {
+            Status = p.status,
+            Title = p.title,
+            Detail = p.detail,
+            Extensions = { ["code"] = p.code },
+        };
+
+        AddDetails(details, exception);
+
         return await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
         {
             HttpContext = httpContext,
             Exception = exception,
-            ProblemDetails = new ProblemDetails
-            {
-                Status = p.status,
-                Title = p.title,
-                Detail = p.detail,
-                Extensions = { ["code"] = p.code },
-            },
+            ProblemDetails = details,
         });
+    }
+
+    /// <summary>Extra fields the client needs to react: every broken rule, or the conflicts and the next free start.</summary>
+    private static void AddDetails(ProblemDetails details, Exception exception)
+    {
+        switch (exception)
+        {
+            case ReservationValidationException validation:
+                details.Extensions["errors"] = validation.Errors;
+                break;
+
+            case ReservationConflictException conflict:
+                details.Extensions["conflicts"] = conflict.Conflicts
+                    .Select(r => new ConflictResponse(r.Start, r.End))
+                    .ToList();
+                details.Extensions["nextFreeStart"] = conflict.NextFreeStart;
+                break;
+        }
     }
 
     private static (int, string, string, string) Map(DomainException exception)

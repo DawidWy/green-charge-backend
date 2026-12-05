@@ -2,6 +2,9 @@ using GreenCharge.Api.Endpoints;
 using GreenCharge.Api.Errors;
 using GreenCharge.Domain.Energy;
 using GreenCharge.Infrastructure;
+using GreenCharge.Infrastructure.Persistence;
+
+using Microsoft.EntityFrameworkCore;
 
 using Scalar.AspNetCore;
 
@@ -18,19 +21,36 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
 
+builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
+    .WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [])
+    .AllowAnyHeader()
+    .AllowAnyMethod()
+    .WithExposedHeaders("Content-Disposition", "Location")));
+
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ChargingWindowFinder>();
 builder.Services.AddCarbonIntensity(builder.Configuration);
+builder.Services.AddPersistence(builder.Configuration);
 
 WebApplication app = builder.Build();
 
+// Production schema is applied from db/init.sql (idempotent script), never by the app itself.
+if (app.Environment.IsDevelopment())
+{
+    await using AsyncServiceScope scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+}
+
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseCors();
 
 app.MapOpenApi();
 app.MapScalarApiReference("/docs");
 app.MapHealthChecks("/health");
 
 app.MapEnergyEndpoints();
+app.MapChargerEndpoints();
+app.MapReservationEndpoints();
 
-app.Run();
+await app.RunAsync();
