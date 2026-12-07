@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REGION: europe-west1
-  SERVICE: green-charge-api
+  RESOURCE_GROUP: green-charge-pl-rg
+  CONTAINER_APP: green-charge-api
   REPOSITORY: green-charge
 
 jobs:
@@ -35,7 +35,7 @@ jobs:
 
     permissions:
       contents: read
-      id-token: write # Workload Identity Federation
+      id-token: write # OIDC federation with Entra ID (federated credential on github-deployer)
 
     steps:
       - uses: actions/checkout@v4
@@ -47,44 +47,51 @@ jobs:
           DATABASE_URL: ${{ secrets.NEON_MIGRATION_URL }}
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/init.sql
 
-      - id: auth
-        uses: google-github-actions/auth@v2
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
         with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - uses: google-github-actions/setup-gcloud@v2
-
-      # 2. Build and push the image.
+      # 2. Build and push the image to Azure Container Registry.
       - name: Build and push image
         id: image
         run: |
-          IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${REPOSITORY}/api:${GITHUB_SHA}"
-          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          IMAGE="${{ vars.ACR_NAME }}.azurecr.io/${REPOSITORY}/api:${GITHUB_SHA}"
+          az acr login --name "${{ vars.ACR_NAME }}"
           docker build -t "$IMAGE" .
           docker push "$IMAGE"
           echo "name=$IMAGE" >> "$GITHUB_OUTPUT"
 
-      # 3. Deploy a new revision.
-      - name: Deploy to Cloud Run
+      # Keep the 3 newest images (AcrDelete on github-deployer). Done here rather than as a scheduled
+      # `acr purge` task, because ACR Tasks are blocked on some subscription types. A failure only warns.
+      - name: Remove old images
+        continue-on-error: true
+        run: |
+          REPO="${REPOSITORY}/api"
+          for digest in $(az acr manifest list-metadata --registry "${{ vars.ACR_NAME }}" --name "$REPO" \
+                            --orderby time_desc --query "[3:].digest" -o tsv); do
+            echo "Deleting $REPO@$digest"
+            az acr repository delete --name "${{ vars.ACR_NAME }}" --image "$REPO@$digest" --yes --output none
+          done
+
+      # 3. Deploy a new revision. Identities, registry, Key Vault secret reference, ingress (8080, external)
+      #    and scale (0..2) are set once on the Container App; the deploy only swaps the image and env vars.
+      - name: Deploy to Azure Container Apps
         id: deploy
-        uses: google-github-actions/deploy-cloudrun@v2
-        with:
-          service: ${{ env.SERVICE }}
-          region: ${{ env.REGION }}
-          image: ${{ steps.image.outputs.name }}
-          flags: >-
-            --service-account=${{ vars.GCP_RUNTIME_SA }}
-            --min-instances=0
-            --max-instances=2
-            --memory=512Mi
-            --cpu-boost
-            --port=8080
-            --allow-unauthenticated
-          secrets: |
-            ConnectionStrings__GreenCharge=db-connection:latest
-          env_vars: |
-            Cors__AllowedOrigins__0=${{ vars.FRONTEND_ORIGIN || 'http://localhost:5173' }}
+        run: |
+          az containerapp update \
+            --resource-group "$RESOURCE_GROUP" \
+            --name "$CONTAINER_APP" \
+            --image "${{ steps.image.outputs.name }}" \
+            --set-env-vars \
+              "ConnectionStrings__GreenCharge=secretref:db-connection" \
+              "Cors__AllowedOrigins__0=${{ vars.FRONTEND_ORIGIN || 'http://localhost:5173' }}" \
+            --output none
+          FQDN=$(az containerapp show -g "$RESOURCE_GROUP" -n "$CONTAINER_APP" \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          echo "url=https://$FQDN" >> "$GITHUB_OUTPUT"
 
       # 4. Smoke test.
       - name: Health check

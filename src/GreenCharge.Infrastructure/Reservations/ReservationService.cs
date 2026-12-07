@@ -38,6 +38,13 @@ public sealed class ReservationService(AppDbContext db, TimeProvider timeProvide
             .ToListAsync(cancellationToken);
     }
 
+    /// <summary>Time ranges of active reservations of a charger that overlap <c>[from, to)</c>.</summary>
+    public async Task<IReadOnlyList<TimeRange>> GetBusyRangesAsync(
+        int chargerId,
+        TimeRange range,
+        CancellationToken cancellationToken) =>
+        (await GetChargerReservationsAsync(chargerId, range, cancellationToken)).Select(r => r.Range).ToList();
+
     /// <summary>The client's active reservations that have not ended yet, soonest first.</summary>
     public async Task<IReadOnlyList<Reservation>> GetMineAsync(Guid clientId, CancellationToken cancellationToken)
     {

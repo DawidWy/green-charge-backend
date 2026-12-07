@@ -1,4 +1,5 @@
 using GreenCharge.Domain.Energy;
+using GreenCharge.Domain.Reservations;
 using GreenCharge.Domain.Tests.Support;
 
 using Microsoft.Extensions.Time.Testing;
@@ -212,6 +213,56 @@ public class ChargingWindowFinderTests
         DomainException ex = Should.Throw<DomainException>(() => CreateFinder().Find([], hours));
 
         ex.Code.ShouldBe(ChargingWindowFinder.InvalidDurationCode);
+    }
+
+    [Fact]
+    public void Busy_ranges_are_skipped()
+    {
+        // The best hour (Tomorrow 01:00–02:00) is reserved, so the next best free one wins.
+        List<HalfHourInterval> intervals = Sequence(Tomorrow, 10, 10, 95, 95, 10, 80, 80, 10);
+        TimeRange[] busy = [new(Tomorrow.AddHours(1), Tomorrow.AddHours(2))];
+
+        ChargingWindow? window = CreateFinder().Find(intervals, 1, busy);
+
+        window.ShouldNotBeNull();
+        window.StartUtc.ShouldBe(Tomorrow.AddMinutes(150));
+        window.CleanShare.ShouldBe(80, tolerance: 1e-9);
+    }
+
+    [Fact]
+    public void Window_never_spans_a_busy_range()
+    {
+        // 2.5 h of 90% split by a 30-minute reservation: the 2-hour window has to start after it.
+        List<HalfHourInterval> intervals = Sequence(Tomorrow, 90, 90, 90, 90, 90, 20, 20, 20, 20);
+        TimeRange[] busy = [new(Tomorrow.AddHours(1), Tomorrow.AddMinutes(90))];
+
+        ChargingWindow? window = CreateFinder().Find(intervals, 2, busy);
+
+        window.ShouldNotBeNull();
+        window.StartUtc.ShouldBe(Tomorrow.AddMinutes(90));
+        window.EndUtc.ShouldBe(Tomorrow.AddMinutes(210));
+    }
+
+    [Fact]
+    public void Touching_busy_range_does_not_block_window()
+    {
+        List<HalfHourInterval> intervals = Sequence(Tomorrow, 10, 10, 90, 90);
+        TimeRange[] busy = [new(Tomorrow, Tomorrow.AddHours(1))];
+
+        ChargingWindow? window = CreateFinder().Find(intervals, 1, busy);
+
+        window.ShouldNotBeNull();
+        window.StartUtc.ShouldBe(Tomorrow.AddHours(1));
+    }
+
+    [Fact]
+    public void Returns_null_when_busy_ranges_leave_no_room()
+    {
+        List<HalfHourInterval> intervals = Sequence(Tomorrow, 50, 50, 50, 50);
+        TimeRange[] busy = [new(Tomorrow.AddMinutes(30), Tomorrow.AddMinutes(60))];
+
+        CreateFinder().Find(intervals, 1, busy).ShouldNotBeNull();
+        CreateFinder().Find(intervals, 2, busy).ShouldBeNull();
     }
 
     [Fact]

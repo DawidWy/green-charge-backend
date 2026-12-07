@@ -1,3 +1,4 @@
+using GreenCharge.Domain.Reservations;
 using GreenCharge.Domain.Time;
 
 namespace GreenCharge.Domain.Energy;
@@ -20,9 +21,16 @@ public sealed class ChargingWindowFinder(TimeProvider timeProvider)
     /// or <c>null</c> when the data has no contiguous run of that length.
     /// The window never spans a gap in the data or extends past the last interval.
     /// </summary>
-    public ChargingWindow? Find(IEnumerable<HalfHourInterval> intervals, int hours)
+    public ChargingWindow? Find(IEnumerable<HalfHourInterval> intervals, int hours) => Find(intervals, hours, []);
+
+    /// <summary>
+    /// Like <see cref="Find(IEnumerable{HalfHourInterval}, int)"/>, but the window never overlaps any of the
+    /// <paramref name="busy"/> ranges (e.g. reservations of one charger). Busy intervals are treated as gaps.
+    /// </summary>
+    public ChargingWindow? Find(IEnumerable<HalfHourInterval> intervals, int hours, IReadOnlyCollection<TimeRange> busy)
     {
         ArgumentNullException.ThrowIfNull(intervals);
+        ArgumentNullException.ThrowIfNull(busy);
 
         if (hours is < MinHours or > MaxHours)
         {
@@ -37,6 +45,7 @@ public sealed class ChargingWindowFinder(TimeProvider timeProvider)
 
         List<HalfHourInterval> candidates = intervals
             .Where(i => i.StartUtc >= rangeStart && i.EndUtc <= rangeEnd)
+            .Where(i => !busy.Any(b => b.Overlaps(new TimeRange(i.StartUtc, i.EndUtc))))
             .DistinctBy(i => i.StartUtc)
             .OrderBy(i => i.StartUtc)
             .ToList();

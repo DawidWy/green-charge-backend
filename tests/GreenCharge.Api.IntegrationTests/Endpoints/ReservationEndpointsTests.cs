@@ -58,6 +58,34 @@ public sealed class ReservationEndpointsTests : IClassFixture<PostgresFixture>, 
     }
 
     [Fact]
+    public async Task Charging_window_for_a_charger_skips_its_reservations()
+    {
+        ChargingWindowResponse? best = await _client.GetFromJsonAsync<ChargingWindowResponse>("/api/charging-window?hours=2");
+        best.ShouldNotBeNull();
+
+        (await Reserve(Alice, 1, best.Start, 2)).StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        ChargingWindowResponse? onBusy =
+            await _client.GetFromJsonAsync<ChargingWindowResponse>("/api/charging-window?hours=2&chargerId=1");
+        onBusy.ShouldNotBeNull();
+        (onBusy.Start < best.End && best.Start < onBusy.End).ShouldBeFalse();
+        onBusy.CleanShare.ShouldBeLessThanOrEqualTo(best.CleanShare);
+
+        ChargingWindowResponse? onFree =
+            await _client.GetFromJsonAsync<ChargingWindowResponse>("/api/charging-window?hours=2&chargerId=2");
+        onFree.ShouldNotBeNull();
+        onFree.Start.ShouldBe(best.Start);
+    }
+
+    [Fact]
+    public async Task Charging_window_for_unknown_charger_is_404()
+    {
+        HttpResponseMessage response = await _client.GetAsync("/api/charging-window?hours=2&chargerId=99");
+
+        await ShouldBeProblem(response, HttpStatusCode.NotFound, ErrorCodes.ChargerNotFound);
+    }
+
+    [Fact]
     public async Task Book_conflict_cancel_and_book_again()
     {
         HttpResponseMessage first = await Reserve(Alice, 1, Tomorrow10, 2);

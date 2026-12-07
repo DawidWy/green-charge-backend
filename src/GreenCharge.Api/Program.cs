@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 using GreenCharge.Api.Endpoints;
 using GreenCharge.Api.Errors;
 using GreenCharge.Domain.Energy;
@@ -17,6 +19,10 @@ builder.Services.AddExceptionHandler<DomainExceptionHandler>();
 
 // Malformed query values (e.g. hours=abc) throw BadHttpRequestException, so they get a ProblemDetails with a code too.
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
+
+// Web defaults accept numbers as strings, which makes OpenAPI type every number as "integer | string".
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.NumberHandling = JsonNumberHandling.Strict);
 
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
