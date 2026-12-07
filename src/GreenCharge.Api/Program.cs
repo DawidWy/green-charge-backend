@@ -57,6 +57,9 @@ app.MapOpenApi();
 app.MapScalarApiReference("/docs");
 app.MapHealthChecks("/health");
 
+// The bare API address leads to the docs instead of a 404.
+app.MapGet("/", () => TypedResults.Redirect("/docs")).ExcludeFromDescription();
+
 app.MapEnergyEndpoints();
 app.MapChargerEndpoints();
 app.MapReservationEndpoints();
