@@ -52,12 +52,25 @@ public static class DependencyInjection
     {
         services.TryAddSingleton(TimeProvider.System);
 
-        services.AddDbContext<AppDbContext>(options => options.UseNpgsql(
+        services.AddDbContext<AppDbContext>(options => options.UseNpgsql(ConnectionStringValidator.EnsureNpgsqlFormat(
             configuration.GetConnectionString(ConnectionStringName)
-                ?? throw new InvalidOperationException($"Connection string '{ConnectionStringName}' is not configured.")));
+                ?? throw new InvalidOperationException($"Connection string '{ConnectionStringName}' is not configured."))));
 
         services.AddScoped<ReservationService>();
 
         return services;
+    }
+
+    /// <summary>
+    /// Fails at startup when a configured connection string has the wrong format, so a bad secret stops
+    /// the new revision (and the deploy health check) instead of turning every database request into a 500.
+    /// A missing connection string is allowed: tests without a database run the API without one.
+    /// </summary>
+    public static void ValidateConnectionString(IConfiguration configuration)
+    {
+        if (configuration.GetConnectionString(ConnectionStringName) is { } connectionString)
+        {
+            ConnectionStringValidator.EnsureNpgsqlFormat(connectionString);
+        }
     }
 }

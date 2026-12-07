@@ -40,6 +40,8 @@ builder.Services.AddPersistence(builder.Configuration);
 
 WebApplication app = builder.Build();
 
+DependencyInjection.ValidateConnectionString(app.Configuration);
+
 // Production schema is applied from db/init.sql (idempotent script), never by the app itself.
 if (app.Environment.IsDevelopment())
 {
